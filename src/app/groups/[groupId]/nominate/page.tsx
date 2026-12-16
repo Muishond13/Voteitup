@@ -1,33 +1,34 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { BottomNav, Button, ErrorNote, Header, Loading, MediaTag, Poster, Shell } from "@/components/ui";
-import { useAction, useSignedIn } from "@/components/useGuard";
-import { SAMPLE_TITLES, searchTitles } from "@/lib/catalogue";
-import { MAX_REASON, nominate } from "@/lib/demo-db";
-import { update } from "@/lib/store";
+import { useAction, useGroup } from "@/components/useGuard";
+import { useData } from "@/lib/api";
+import { MAX_REASON } from "@/lib/demo-db";
 import type { Title } from "@/lib/types";
 
 export default function NominatePage() {
   const { groupId } = useParams<{ groupId: string }>();
-  const db = useSignedIn(groupId);
+  const ctx = useGroup(groupId);
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const q = useDeferredValue(query.trim());
   const [picked, setPicked] = useState<Title | null>(null);
   const [reason, setReason] = useState("");
-  const { error, run } = useAction();
+  const { error, busy, run } = useAction();
+  const api = ctx?.api ?? null;
+  const results = useData(api, ctx ? `search:${q}` : null, (a) => a.searchTitles(q));
+  const nominated = useData(api, ctx ? `nominated:${groupId}` : null, (a) => a.nominatedTitles(groupId), groupId);
 
-  if (!db) return <Loading />;
-  const nominated = new Map(
-    db.nominations.filter((n) => n.groupId === groupId).map((n) => [n.titleId, n.id]),
-  );
-  const results = query.trim() ? searchTitles(query) : SAMPLE_TITLES.slice(0, 10);
+  if (!ctx) return <Loading />;
+  const list = results.data ?? [];
+  const onList = nominated.data ?? new Map<string, string>();
 
-  const submit = () => {
+  const submit = async () => {
     if (!picked) return;
     let id = "";
-    if (run(() => update((d) => { const r = nominate(d, groupId, picked.id, reason); id = r.nominationId; return r.db; }))) {
+    if (await run(async () => { id = (await ctx.api.nominate(groupId, picked.id, reason)).nominationId; })) {
       router.push(`/groups/${groupId}/titles/${id}`);
     }
   };
@@ -59,7 +60,7 @@ export default function NominatePage() {
             <ErrorNote message={error} />
             <div className="flex gap-2">
               <Button variant="secondary" className="flex-1" onClick={() => setPicked(null)}>Back</Button>
-              <Button className="flex-1" onClick={submit}>Nominate</Button>
+              <Button className="flex-1" disabled={busy} onClick={submit}>Nominate</Button>
             </div>
           </section>
         ) : (
@@ -74,12 +75,13 @@ export default function NominatePage() {
               className="rounded-xl border border-line-strong bg-white px-3 py-2.5 text-base"
             />
             <p className="text-xs text-smoke">
-              {query.trim() ? `${results.length} result${results.length === 1 ? "" : "s"}` : "Popular picks"} · sample catalogue
-              (TMDB search is added when the API key is connected)
+              {q ? `${list.length} result${list.length === 1 ? "" : "s"}` : "Popular picks"} · sample catalogue
+              (TMDB search is added when TMDB is connected)
             </p>
+            <ErrorNote message={results.error ?? null} />
             <ul className="flex flex-col gap-2">
-              {results.map((t) => {
-                const existing = nominated.get(t.id);
+              {list.map((t) => {
+                const existing = onList.get(t.id);
                 return (
                   <li key={t.id}>
                     <button
@@ -101,7 +103,9 @@ export default function NominatePage() {
                 );
               })}
             </ul>
-            {results.length === 0 && <p className="py-8 text-center text-smoke">No titles match &ldquo;{query}&rdquo;.</p>}
+            {!results.loading && q && list.length === 0 && (
+              <p className="py-8 text-center text-smoke">No titles match &ldquo;{q}&rdquo;.</p>
+            )}
           </>
         )}
       </main>

@@ -3,28 +3,28 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { BottomNav, Header, Loading, MediaTag, Poster, ScoreBadge, Shell } from "@/components/ui";
-import { useSignedIn } from "@/components/useGuard";
+import { BottomNav, ErrorNote, Header, Loading, MediaTag, Poster, ScoreBadge, Shell } from "@/components/ui";
+import { useGroup } from "@/components/useGuard";
+import { useData } from "@/lib/api";
 import { minVotes } from "@/lib/ranking";
-import { rankedList } from "@/lib/demo-db";
 
 type Filter = "all" | "movie" | "tv";
 
 export default function RankedListPage() {
   const { groupId } = useParams<{ groupId: string }>();
-  const db = useSignedIn(groupId);
+  const ctx = useGroup(groupId);
   const [filter, setFilter] = useState<Filter>("all");
+  const ranked = useData(ctx?.api ?? null, ctx ? `ranked:${groupId}:${ctx.user.id}` : null, (a) => a.rankedList(groupId), groupId);
 
-  if (!db) return <Loading />;
-  const group = db.groups.find((g) => g.id === groupId)!;
-  const memberCount = db.memberships.filter((m) => m.groupId === groupId).length;
-  const all = rankedList(db, groupId);
+  if (!ctx || ranked.loading) return <Loading />;
+  const { info } = ctx;
+  const all = ranked.data ?? [];
   const list = filter === "all" ? all : all.filter((e) => e.title.mediaType === filter);
   const unratedByMe = all.filter((e) => e.myScore === null).length;
 
   return (
     <Shell nav={<BottomNav groupId={groupId} active="ranked" />}>
-      <Header back="/groups" title={group.name} />
+      <Header back="/groups" title={info.group.name} />
       <main className="flex flex-col gap-4 px-4 py-4">
         <div className="flex gap-2" role="tablist" aria-label="Filter">
           {(["all", "movie", "tv"] as Filter[]).map((f) => (
@@ -42,6 +42,7 @@ export default function RankedListPage() {
           ))}
         </div>
 
+        <ErrorNote message={ranked.error ?? null} />
         {unratedByMe > 0 && (
           <p className="rounded-xl bg-tomato-tint px-3 py-2 text-sm text-tomato-deep">
             You haven&apos;t rated {unratedByMe} title{unratedByMe === 1 ? "" : "s"} yet. Your ratings move the list.
@@ -81,7 +82,7 @@ export default function RankedListPage() {
           </ol>
         )}
         <p className="text-center text-xs text-smoke">
-          Score blends each title&apos;s average with the group average until it has {minVotes(memberCount)}+ ratings.
+          Score blends each title&apos;s average with the group average until it has {minVotes(info.memberCount)}+ ratings.
         </p>
       </main>
     </Shell>

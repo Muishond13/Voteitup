@@ -3,28 +3,28 @@
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { BottomNav, Button, ErrorNote, Header, Loading, Shell } from "@/components/ui";
-import { useAction, useSignedIn } from "@/components/useGuard";
-import { deleteGroup, isAdmin, MAX_MEMBERS, members, removeMember, resetInvite, setRole } from "@/lib/demo-db";
-import { update } from "@/lib/store";
+import { useAction, useGroup } from "@/components/useGuard";
+import { useData } from "@/lib/api";
+import { MAX_MEMBERS } from "@/lib/demo-db";
 
 export default function SettingsPage() {
   const { groupId } = useParams<{ groupId: string }>();
-  const db = useSignedIn(groupId);
+  const ctx = useGroup(groupId);
   const router = useRouter();
-  const { error, run } = useAction();
+  const { error, busy, run } = useAction();
   const [copied, setCopied] = useState(false);
+  const members = useData(ctx?.api ?? null, ctx ? `members:${groupId}:${ctx.user.id}` : null, (a) => a.members(groupId), groupId);
 
-  if (!db) return <Loading />;
-  const group = db.groups.find((g) => g.id === groupId)!;
-  const admin = isAdmin(db, groupId);
-  const list = members(db, groupId);
-  // The page only renders in the browser (db is null on the server), so window is safe here.
+  if (!ctx || members.loading) return <Loading />;
+  const { api, user, info } = ctx;
+  const { group, isAdmin: admin } = info;
+  const list = members.data ?? [];
+  // The page only renders in the browser (data loads there), so window is safe here.
   const link = `${window.location.origin}/join/${group.inviteToken}`;
-  const me = db.currentUserId!;
 
-  const leave = () => {
+  const leave = async () => {
     if (confirm(`Leave ${group.name}? Your ratings in this group will be deleted.`) &&
-        run(() => update((d) => removeMember(d, groupId, me)))) {
+        (await run(() => api.removeMember(groupId, user.id)))) {
       router.replace("/groups");
     }
   };
@@ -57,8 +57,9 @@ export default function SettingsPage() {
           {admin && (
             <Button
               variant="secondary"
+              disabled={busy}
               onClick={() => {
-                if (confirm("Make a new code and link? The old ones will stop working.")) run(() => update((d) => resetInvite(d, groupId)));
+                if (confirm("Make a new code and link? The old ones will stop working.")) run(() => api.resetInvite(groupId));
               }}
             >
               Reset code and link
@@ -81,15 +82,17 @@ export default function SettingsPage() {
                 {admin && !m.isMe && (
                   <div className="flex gap-1">
                     <button
+                      disabled={busy}
                       className="rounded-lg px-2 py-1 text-xs text-smoke hover:bg-muted"
-                      onClick={() => run(() => update((d) => setRole(d, groupId, m.userId, m.role === "admin" ? "member" : "admin")))}
+                      onClick={() => run(() => api.setRole(groupId, m.userId, m.role === "admin" ? "member" : "admin"))}
                     >
                       {m.role === "admin" ? "Make member" : "Make admin"}
                     </button>
                     <button
+                      disabled={busy}
                       className="rounded-lg px-2 py-1 text-xs text-tomato hover:bg-tomato-tint hover:text-tomato-deep"
                       onClick={() => {
-                        if (confirm(`Remove ${m.name} from the group?`)) run(() => update((d) => removeMember(d, groupId, m.userId)));
+                        if (confirm(`Remove ${m.name} from the group?`)) run(() => api.removeMember(groupId, m.userId));
                       }}
                     >
                       Remove
@@ -101,13 +104,14 @@ export default function SettingsPage() {
           </ul>
         </section>
 
-        <ErrorNote message={error} />
-        <Button variant="danger" onClick={leave}>Leave group</Button>
+        <ErrorNote message={error ?? members.error ?? null} />
+        <Button variant="danger" disabled={busy} onClick={leave}>Leave group</Button>
         {admin && (
           <Button
             variant="danger"
-            onClick={() => {
-              if (confirm(`Delete ${group.name} for everyone? This cannot be undone.`) && run(() => update((d) => deleteGroup(d, groupId)))) {
+            disabled={busy}
+            onClick={async () => {
+              if (confirm(`Delete ${group.name} for everyone? This cannot be undone.`) && (await run(() => api.deleteGroup(groupId)))) {
                 router.replace("/groups");
               }
             }}

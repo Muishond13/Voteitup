@@ -13,7 +13,8 @@ const KEY = "viu-demo-v1";
 const listeners = new Set<() => void>();
 let cache: DemoDb | null = null;
 
-function load(): DemoDb {
+/** The current demo data (browser only). */
+export function read(): DemoDb {
   if (cache) return cache;
   try {
     const raw = window.localStorage.getItem(KEY);
@@ -44,7 +45,7 @@ function emit() {
   listeners.forEach((l) => l());
 }
 
-function subscribe(listener: () => void) {
+export function subscribeStore(listener: () => void) {
   listeners.add(listener);
   const onStorage = (e: StorageEvent) => {
     if (e.key === KEY) {
@@ -61,11 +62,11 @@ function subscribe(listener: () => void) {
 
 /** The current database, or null while rendering on the server. */
 export function useDb(): DemoDb | null {
-  return useSyncExternalStore(subscribe, load, () => null);
+  return useSyncExternalStore(subscribeStore, read, () => null);
 }
 
 export function update(fn: (db: DemoDb) => DemoDb) {
-  const next = fn(load());
+  const next = fn(read());
   cache = next;
   save(next);
   emit();

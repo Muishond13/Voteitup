@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
+import { liveConfigured, setMode, useApi } from "@/lib/api";
 import type { Title } from "@/lib/types";
 
 export function TicketLogo({ size = 40 }: { size?: number }) {
@@ -27,9 +29,23 @@ export function Wordmark() {
 }
 
 export function DemoBanner() {
+  const api = useApi();
+  const router = useRouter();
+  if (api?.mode !== "demo") return null;
   return (
-    <p className="bg-ink px-4 py-1.5 text-center text-xs text-cream">
+    <p className="flex items-center justify-center gap-2 bg-ink px-4 py-1.5 text-center text-xs text-cream">
       Demo mode: sample data saved in this browser only.
+      {liveConfigured && (
+        <button
+          className="font-semibold text-popcorn underline-offset-2 hover:underline"
+          onClick={() => {
+            setMode("live");
+            router.push("/");
+          }}
+        >
+          Exit demo
+        </button>
+      )}
     </p>
   );
 }

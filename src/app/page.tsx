@@ -4,16 +4,17 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { SignInForm } from "@/components/SignIn";
 import { Loading, Shell, TicketLogo } from "@/components/ui";
-import { useDb } from "@/lib/store";
+import { liveConfigured, setMode, useApi, useSession } from "@/lib/api";
 
 export default function Home() {
-  const db = useDb();
+  const api = useApi();
+  const session = useSession();
   const router = useRouter();
   useEffect(() => {
-    if (db?.currentUserId) router.replace("/groups");
-  }, [db, router]);
+    if (session.status === "in") router.replace("/groups");
+  }, [session.status, router]);
 
-  if (!db || db.currentUserId) return <Loading />;
+  if (!api || session.status !== "out") return <Loading />;
   return (
     <Shell>
       <main className="flex flex-1 flex-col justify-center gap-8 px-6 py-10">
@@ -25,8 +26,18 @@ export default function Home() {
           </p>
         </div>
         <div className="rounded-2xl border border-line bg-white p-5">
-          <SignInForm onDone={() => router.replace("/groups")} />
+          <SignInForm api={api} onDone={() => router.replace("/groups")} />
         </div>
+        {api.mode === "live" && (
+          <button className="self-center text-sm text-smoke underline underline-offset-2" onClick={() => setMode("demo")}>
+            Just looking? Try the demo with sample data
+          </button>
+        )}
+        {api.mode === "demo" && liveConfigured && (
+          <button className="self-center text-sm text-smoke underline underline-offset-2" onClick={() => setMode("live")}>
+            Back to sign in
+          </button>
+        )}
       </main>
     </Shell>
   );

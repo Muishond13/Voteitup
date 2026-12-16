@@ -5,27 +5,27 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, ErrorNote, Header, Loading, Shell, Wordmark } from "@/components/ui";
 import { useAction, useSignedIn } from "@/components/useGuard";
-import { createGroup, isMember, joinGroup, myGroups, signOut } from "@/lib/demo-db";
-import { resetDemo, update } from "@/lib/store";
-import type { DemoDb } from "@/lib/types";
+import { useData } from "@/lib/api";
+import { resetDemo } from "@/lib/store";
 
 export default function GroupsPage() {
-  const db = useSignedIn();
+  const ctx = useSignedIn();
   const router = useRouter();
   const [newName, setNewName] = useState("");
   const [code, setCode] = useState("");
   const create = useAction();
   const join = useAction();
+  const sample = useAction();
+  const groups = useData(ctx?.api ?? null, ctx ? `groups:${ctx.user.id}` : null, (a) => a.myGroups());
 
-  if (!db) return <Loading />;
-  const groups = myGroups(db);
-  const me = db.profiles.find((p) => p.id === db.currentUserId);
-  const demo = db.groups.find((g) => g.id === "demo-group");
-  const showDemoInvite = demo && !isMember(db, demo.id);
+  if (!ctx || groups.loading) return <Loading />;
+  const { api, user } = ctx;
+  const list = groups.data ?? [];
+  const showDemoInvite = api.mode === "demo" && !list.some((g) => g.group.id === "demo-group");
 
-  const go = (fn: (d: DemoDb) => { db: DemoDb; groupId: string }, action: ReturnType<typeof useAction>) => {
+  const go = async (action: typeof create, fn: () => Promise<string>) => {
     let id = "";
-    if (action.run(() => update((d) => { const r = fn(d); id = r.groupId; return r.db; }))) router.push(`/groups/${id}`);
+    if (await action.run(async () => { id = await fn(); })) router.push(`/groups/${id}`);
   };
 
   return (
@@ -35,8 +35,8 @@ export default function GroupsPage() {
         action={
           <button
             className="text-sm text-smoke underline-offset-2 hover:underline"
-            onClick={() => {
-              update(signOut);
+            onClick={async () => {
+              await api.signOut();
               router.replace("/");
             }}
           >
@@ -45,24 +45,26 @@ export default function GroupsPage() {
         }
       />
       <main className="flex flex-col gap-6 px-4 py-5">
-        <p className="text-smoke">Hi {me?.name}. Pick a group to see what to watch next.</p>
+        <p className="text-smoke">Hi {user.name}. Pick a group to see what to watch next.</p>
+        <ErrorNote message={groups.error ?? null} />
 
         {showDemoInvite && (
           <section className="flex flex-col gap-3 rounded-2xl border-2 border-dashed border-tomato bg-white p-4">
             <p className="text-sm text-smoke">Sam invited you to</p>
-            <p className="font-display text-2xl font-bold">{demo.name}</p>
-            <p className="text-sm text-smoke">
-              Invite code <span className="font-mono font-semibold tracking-widest text-ink">{demo.inviteCode}</span>
-            </p>
-            <Button onClick={() => go((d) => joinGroup(d, demo.inviteCode), join)}>Join Friday Film Club</Button>
+            <p className="font-display text-2xl font-bold">Friday Film Club</p>
+            <p className="text-sm text-smoke">A sample group with 11 members and 6 titles already rated.</p>
+            <Button disabled={sample.busy} onClick={() => go(sample, () => api.joinByToken("demo-invite-token"))}>
+              Join Friday Film Club
+            </Button>
+            <ErrorNote message={sample.error} />
           </section>
         )}
 
         <section className="flex flex-col gap-3">
           <h2 className="font-display text-lg font-bold">Your groups</h2>
-          {groups.length === 0 && <p className="text-sm text-smoke">You are not in a group yet. Join one or create your own.</p>}
+          {list.length === 0 && <p className="text-sm text-smoke">You are not in a group yet. Join one with a code, or create your own.</p>}
           <ul className="flex flex-col gap-3">
-            {groups.map((g) => (
+            {list.map((g) => (
               <li key={g.group.id}>
                 <Link
                   href={`/groups/${g.group.id}`}
@@ -93,7 +95,7 @@ export default function GroupsPage() {
             className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              go((d) => joinGroup(d, code), join);
+              go(join, () => api.joinByCode(code));
             }}
           >
             <input
@@ -102,9 +104,10 @@ export default function GroupsPage() {
               maxLength={6}
               placeholder="6-character code"
               aria-label="Invite code"
+              autoCapitalize="characters"
               className="min-w-0 flex-1 rounded-xl border border-line-strong px-3 py-2.5 font-mono tracking-widest"
             />
-            <Button type="submit" disabled={code.trim().length !== 6}>Join</Button>
+            <Button type="submit" disabled={join.busy || code.trim().length !== 6}>Join</Button>
           </form>
           <ErrorNote message={join.error} />
         </section>
@@ -115,7 +118,7 @@ export default function GroupsPage() {
             className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              go((d) => createGroup(d, newName), create);
+              go(create, () => api.createGroup(newName));
             }}
           >
             <input
@@ -126,22 +129,24 @@ export default function GroupsPage() {
               aria-label="Group name"
               className="min-w-0 flex-1 rounded-xl border border-line-strong px-3 py-2.5"
             />
-            <Button type="submit" disabled={!newName.trim()}>Create</Button>
+            <Button type="submit" disabled={create.busy || !newName.trim()}>Create</Button>
           </form>
           <ErrorNote message={create.error} />
         </section>
 
-        <button
-          className="self-center text-xs text-smoke underline"
-          onClick={() => {
-            if (confirm("Reset the demo? This clears everything saved in this browser.")) {
-              resetDemo();
-              router.replace("/");
-            }
-          }}
-        >
-          Reset demo data
-        </button>
+        {api.mode === "demo" && (
+          <button
+            className="self-center text-xs text-smoke underline"
+            onClick={() => {
+              if (confirm("Reset the demo? This clears everything saved in this browser.")) {
+                resetDemo();
+                router.replace("/");
+              }
+            }}
+          >
+            Reset demo data
+          </button>
+        )}
       </main>
     </Shell>
   );

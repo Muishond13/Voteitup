@@ -2,30 +2,31 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { BottomNav, Button, ErrorNote, Header, Loading, MediaTag, Poster, ScoreBadge, Shell } from "@/components/ui";
-import { useAction, useSignedIn } from "@/components/useGuard";
-import { clearRating, isAdmin, rankedList, rate, withdrawNomination } from "@/lib/demo-db";
-import { update } from "@/lib/store";
+import { useAction, useGroup } from "@/components/useGuard";
+import { useData } from "@/lib/api";
 
 export default function TitlePage() {
   const { groupId, nominationId } = useParams<{ groupId: string; nominationId: string }>();
-  const db = useSignedIn(groupId);
+  const ctx = useGroup(groupId);
   const router = useRouter();
-  const { error, run } = useAction();
+  const { error, busy, run } = useAction();
+  const ranked = useData(ctx?.api ?? null, ctx ? `ranked:${groupId}:${ctx.user.id}` : null, (a) => a.rankedList(groupId), groupId);
 
-  if (!db) return <Loading />;
-  const entry = rankedList(db, groupId).find((e) => e.nomination.id === nominationId);
+  if (!ctx || ranked.loading) return <Loading />;
+  const { api, user, info } = ctx;
+  const entry = ranked.data?.find((e) => e.nomination.id === nominationId);
   const back = `/groups/${groupId}`;
 
   if (!entry)
     return (
       <Shell nav={<BottomNav groupId={groupId} active="ranked" />}>
         <Header back={back} title="Not found" />
-        <p className="p-6 text-smoke">This title has been removed from the list.</p>
+        <p className="p-6 text-smoke">{ranked.error ?? "This title has been removed from the list."}</p>
       </Shell>
     );
 
   const { title, nomination } = entry;
-  const canRemove = nomination.nominatedBy === db.currentUserId || isAdmin(db, groupId);
+  const canRemove = nomination.nominatedBy === user.id || info.isAdmin;
 
   return (
     <Shell nav={<BottomNav groupId={groupId} active="ranked" />}>
@@ -70,7 +71,8 @@ export default function TitlePage() {
                   role="radio"
                   aria-checked={entry.myScore === n}
                   aria-label={`${n} out of 10`}
-                  onClick={() => run(() => update((d) => rate(d, nominationId, n)))}
+                  disabled={busy}
+                  onClick={() => run(() => api.rate(nominationId, n))}
                   className={`h-11 rounded-xl font-display text-lg font-bold ${
                     on ? "bg-popcorn text-ink" : "border border-line-strong bg-white text-ink hover:bg-muted"
                   }`}
@@ -82,7 +84,7 @@ export default function TitlePage() {
           </div>
           <p className="text-xs text-smoke">Only you can see your own rating. The group sees the combined score.</p>
           {entry.myScore !== null && (
-            <Button variant="secondary" onClick={() => run(() => update((d) => clearRating(d, nominationId)))}>
+            <Button variant="secondary" disabled={busy} onClick={() => run(() => api.clearRating(nominationId))}>
               Remove my rating
             </Button>
           )}
@@ -92,9 +94,10 @@ export default function TitlePage() {
         {canRemove && (
           <Button
             variant="danger"
-            onClick={() => {
+            disabled={busy}
+            onClick={async () => {
               if (confirm(`Remove ${title.title} from the list? Its ratings will be deleted.`) &&
-                  run(() => update((d) => withdrawNomination(d, nominationId)))) {
+                  (await run(() => api.withdrawNomination(nominationId)))) {
                 router.replace(back);
               }
             }}
